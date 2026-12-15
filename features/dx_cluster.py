@@ -6,6 +6,7 @@ Sends spots to DX Cluster nodes via Telnet to announce special callsign activity
 
 import concurrent.futures
 import logging
+import re
 import socket
 import time
 from typing import Tuple, List, Optional
@@ -31,7 +32,7 @@ def send_spot_async(
     frequency: float,
     comment: str = "",
     password: str = "",
-    timeout: int = 15,
+    timeout: int = 60,
 ) -> concurrent.futures.Future:
     """Submit a spot send to the background thread pool.
 
@@ -59,7 +60,7 @@ def send_spot_to_cluster(
     frequency: float,
     comment: str = "",
     password: str = "",
-    timeout: int = 15,
+    timeout: int = 60,
 ) -> Tuple[bool, str]:
     """
     Send a DX spot to a cluster node via Telnet.
@@ -122,6 +123,16 @@ def send_spot_to_cluster(
         # Read the cluster response
         spot_response = _read_until_prompt(sock, timeout=timeout)
         logger.info("DX Cluster spot response: %s", spot_response[:200])
+
+        # AR-Cluster may return "warming up; retry in N seconds" right after login
+        if "warming up" in spot_response.lower():
+            m = re.search(r'retry in (\d+)', spot_response, re.IGNORECASE)
+            wait_seconds = int(m.group(1)) if m else 35
+            logger.info("DX Cluster warming up; waiting %d s before retry", wait_seconds)
+            time.sleep(wait_seconds)
+            sock.sendall(spot_cmd.encode("ascii"))
+            spot_response = _read_until_prompt(sock, timeout=timeout)
+            logger.info("DX Cluster spot response (retry): %s", spot_response[:200])
 
         # Send bye to disconnect cleanly
         sock.sendall(b"bye\r\n")
